@@ -796,8 +796,6 @@ def approve_action(action_id, actor="unknown"):
         item = _pending_approvals.pop(action_id, None)
         if item is not None:
             _save_pending_approvals_locked()
-        else:
-            _save_pending_approvals()
     if item is None:
         result = {"error": "Approval expired or not found."}
         _append_approval("approve_missing", action_id, None, None, None, actor, result)
@@ -882,8 +880,9 @@ def deny_action(action_id, actor="unknown"):
     """Cancel a previously requested dangerous action."""
     with _approval_lock:
         item = _pending_approvals.pop(action_id, None)
+        if item is not None:
+            _save_pending_approvals_locked()
     if item is not None:
-        _save_pending_approvals()
         _append_approval(
             "denied",
             action_id,
@@ -1568,9 +1567,13 @@ def doctor(smoke=False):
                 _probe_client(timeout=5).show(OLLAMA_MODEL)
                 rep["model"] = "ok"
             except Exception as e:
-                rep["model"] = f"CRITICAL: {e} (FIX: run 'ollama serve' and 'ollama pull {OLLAMA_MODEL}')"
+                rep["model"] = (
+                    f"CRITICAL: {e} (FIX: run 'ollama serve' and 'ollama pull {OLLAMA_MODEL}')"
+                )
         else:
-            rep["ollama"] = "CRITICAL: Ollama server unreachable (FIX: run 'ollama serve' and 'ollama pull {OLLAMA_MODEL}')"
+            rep["ollama"] = (
+                "CRITICAL: Ollama server unreachable (FIX: run 'ollama serve' and 'ollama pull {OLLAMA_MODEL}')"
+            )
             rep["model"] = "skipped (Ollama unreachable)"
     else:
         rep["ollama"] = "skipped in smoke mode (server not required)"

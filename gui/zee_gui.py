@@ -257,6 +257,7 @@ class _SettingsDialog(QDialog):
                 pass
         # Also persist to OS keyring if available
         import tokenstore
+
         tokenstore.write_token(self._cfg["ZEE_TOKEN"])
         self.accept()
 
@@ -340,7 +341,6 @@ class _ApprovalToast(QDialog):
         form.addRow(QLabel(f"Approval id: <code>{aid}</code>"))
         form.addRow(QLabel("Approve to let ZEE run this action. Otherwise click Cancel."))
 
-        buttons = QFormLayout()
         approve_btn = QPushButton("Approve")
         approve_btn.setStyleSheet("background-color: #b00020; color: white; font-weight: bold;")
         approve_btn.clicked.connect(self._approve)

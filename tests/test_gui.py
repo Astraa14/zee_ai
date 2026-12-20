@@ -154,6 +154,19 @@ def test_ack_releases_depth(monkeypatch):
 def test_main_window_wake_raises_window(monkeypatch):
     g = _import_gui()
     raised = []
+    toasts = []
+
+    class FakeToast:
+        def __init__(self, payload, parent=None):
+            self.payload = payload
+            self.parent = parent
+            self.shown = False
+            toasts.append(self)
+
+        def show(self):
+            self.shown = True
+
+    monkeypatch.setattr(g, "_ApprovalToast", FakeToast)
 
     class FakeMain:
         def __init__(self):
@@ -165,9 +178,14 @@ def test_main_window_wake_raises_window(monkeypatch):
     win = FakeMain()
     g.MainWindow._on_event(win, '{"type": "wake"}')
     assert raised
+    assert not toasts
     win._sse._wake_pending.set()
     g.MainWindow._on_event(win, '{"type": "approval", "id": "x"}')
     assert len(raised) >= 2
+    assert len(toasts) == 1
+    assert toasts[0].payload == {"type": "approval", "id": "x"}
+    assert toasts[0].parent is win
+    assert toasts[0].shown is True
 
 
 def test_daemon_alive_statuses(monkeypatch):

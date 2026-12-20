@@ -251,11 +251,17 @@ def test_health_degraded_when_ollama_errors(client, monkeypatch):
 
 # ---------------- open fast-path ----------------
 def test_open_fastpath(client, monkeypatch):
+    monkeypatch.setattr(zee_core, "automation_enabled", lambda: True)
     monkeypatch.setattr(zee_core, "run_tool", lambda name, args, actor="web": {"opened": "notepad"})
     resp = _auth(client, {"text": "open notepad"})
     assert resp.status_code == 200
     body = resp.data.decode("utf-8")
     assert "Opening" in body and '"done": true' in body
+
+
+def test_open_fastpath_blocked_when_automation_disabled(client):
+    resp = _auth(client, {"text": "open notepad"})
+    assert resp.status_code == 403
 
 
 def test_open_fastpath_rejects_questions(client, monkeypatch):
