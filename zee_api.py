@@ -67,7 +67,11 @@ def _loopback():
     if addr in ("localhost", "::1"):
         return True
     try:
-        return ipaddress.ip_address(addr).is_loopback
+        ip = ipaddress.ip_address(addr)
+        if ip.is_loopback:
+            return True
+        mapped = getattr(ip, "ipv4_mapped", None)
+        return bool(mapped and mapped.is_loopback)
     except ValueError:
         return False
 

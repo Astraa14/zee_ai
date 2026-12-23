@@ -37,10 +37,15 @@ jobs:
       - name: Format check (black)
         run: black --check .
 
+      - name: Install Linux Qt runtime libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+
       - name: Import / smoke tests
         env:
           ZEE_HTTPS: "0"
           ZEE_TOKEN: "ci-test-token"
+          QT_QPA_PLATFORM: "offscreen"
         run: pytest -v
 
       - name: Doctor report
@@ -77,9 +82,8 @@ jobs:
           ZEE_SMOKE_BUILD: "1"
         run: |
           python -m PyInstaller --noconfirm --clean zee.spec
-          test -d dist/Zee
-          test -f dist/Zee/zee || test -f dist/Zee/Zee
-          echo "onedir bundle OK"
+          test -f dist/Zee || test -f dist/Zee/Zee || test -f dist/Zee/zee
+          echo "bundle OK"
 
   packaging-windows:
     name: packaging (windows-latest bundle + smoke)
@@ -99,7 +103,12 @@ jobs:
         run: python -m PyInstaller --noconfirm --clean zee.spec
 
       - name: Smoke test the bundle
-        run: .\dist\Zee\Zee.exe doctor --smoke
+        run: |
+          if (Test-Path .\dist\Zee\Zee.exe) {
+            .\dist\Zee\Zee.exe doctor --smoke
+          } else {
+            .\dist\Zee.exe doctor --smoke
+          }
         env:
           ZEE_TOKEN: "ci-test-token"
 
@@ -107,5 +116,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: zee-windows-bundle
-          path: dist/Zee
+          path: dist
           if-no-files-found: error
