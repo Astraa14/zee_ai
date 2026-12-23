@@ -111,6 +111,7 @@ jobs:
           }
         env:
           ZEE_TOKEN: "ci-test-token"
+          SDL_AUDIODRIVER: "dummy"
 
       - name: Upload Windows bundle
         uses: actions/upload-artifact@v4
