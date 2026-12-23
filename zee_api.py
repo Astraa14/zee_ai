@@ -67,7 +67,11 @@ def _loopback():
     if addr in ("localhost", "::1"):
         return True
     try:
-        return ipaddress.ip_address(addr).is_loopback
+        ip = ipaddress.ip_address(addr)
+        if ip.is_loopback:
+            return True
+        mapped = getattr(ip, "ipv4_mapped", None)
+        return bool(mapped and mapped.is_loopback)
     except ValueError:
         return False
 
@@ -357,10 +361,15 @@ def ask():
     m = re.fullmatch(r"open\s+(?:the\s+|a\s+)?(.{1,40})", text)
     if m and not re.search(r"(where|what|how|why|when|about|with|help|door|window)", m.group(1)):
         if not zee_core.automation_enabled():
-            return jsonify({
-                "error": "Desktop automation is disabled. Set ZEE_ALLOW_AUTOMATION=1 to enable app opening, Discord calls, and Messenger search. "
+            return (
+                jsonify(
+                    {
+                        "error": "Desktop automation is disabled. Set ZEE_ALLOW_AUTOMATION=1 to enable app opening, Discord calls, and Messenger search. "
                         "You will still need to approve each dangerous action."
-            }), 403
+                    }
+                ),
+                403,
+            )
         result = zee_core.run_tool("open_app", {"app": m.group(1)}, actor="web")
         if result.get("opened") or result.get("opened_website"):
             reply = f"Opening {m.group(1).title()}."
@@ -430,7 +439,7 @@ def run_server():
     if report.get("ollama") != "ok":
         log.error("OOPS: Ollama is unreachable. ZEE cannot answer without a brain.")
         log.error("Fix: Start the Ollama server and pull the required model:")
-        log.error(f"  ollama serve")
+        log.error("  ollama serve")
         log.error(f"  ollama pull {os.getenv('OLLAMA_MODEL', 'llama3.2:latest')}")
 
     # Audio must be initialized in the main thread before any speech threads.
