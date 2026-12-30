@@ -8,12 +8,16 @@ SSE channel (``/events``) so the desktop GUI can raise itself.
 """
 
 import json
+import os
 import queue
 import re
 import sys
 import threading
 
-import sounddevice as sd
+try:
+    import sounddevice as sd
+except (ImportError, OSError):
+    sd = None
 
 import events
 import zee_core
@@ -22,8 +26,28 @@ from zee_core import log
 q = queue.Queue()
 is_speaking = False
 
-# Wake words: "zee" (and the truncated "zi" that Vosk often transcribes).
-_WAKE_RE = re.compile(r"\b(zee|zi|z)\b", re.IGNORECASE)
+DEFAULT_WAKE_WORDS = ("zee", "zi")
+
+
+def build_wake_regex(wake_word_spec=None):
+    """Build a case-insensitive word-boundary regex for configured wake words.
+
+    ``wake_word_spec`` may be a comma-separated string (matching ``ZEE_WAKE_WORD``).
+    When unset or blank, defaults to ``("zee", "zi")`` without standalone ``"z"``.
+    """
+    raw = os.getenv("ZEE_WAKE_WORD", "") if wake_word_spec is None else wake_word_spec
+    terms = [part.strip() for part in raw.split(",") if part.strip()]
+    if not terms:
+        terms = list(DEFAULT_WAKE_WORDS)
+    # Longest phrases first so multi-word triggers match before short aliases.
+    terms.sort(key=len, reverse=True)
+    alternation = "|".join(re.escape(term) for term in terms)
+    return re.compile(rf"\b(?:{alternation})\b", re.IGNORECASE)
+
+
+_LAST_WAKE_ENV = os.getenv("ZEE_WAKE_WORD", "")
+_WAKE_RE = build_wake_regex(_LAST_WAKE_ENV)
+
 _APPROVAL_WORDS = (
     "yes",
     "approve",
@@ -35,6 +59,33 @@ _APPROVAL_WORDS = (
     "confirm",
     "allowed",
 )
+_APPROVAL_RE = re.compile(
+    r"\b(?:" + "|".join(re.escape(word) for word in _APPROVAL_WORDS) + r")\b",
+    re.IGNORECASE,
+)
+_NEGATION_RE = re.compile(
+    r"\b(?:no|nope|cancel|deny|stop|don't|do not|never|abort|reject|decline)\b",
+    re.IGNORECASE,
+)
+
+
+def _active_wake_re():
+    """Return the active wake-word regex, rebuilding if ZEE_WAKE_WORD changed."""
+    global _LAST_WAKE_ENV, _WAKE_RE
+    current_env = os.getenv("ZEE_WAKE_WORD", "")
+    if current_env != _LAST_WAKE_ENV:
+        _LAST_WAKE_ENV = current_env
+        _WAKE_RE = build_wake_regex(current_env)
+    return _WAKE_RE
+
+
+def _drain_audio_queue():
+    """Discard any queued audio frames without blocking."""
+    while True:
+        try:
+            q.get_nowait()
+        except queue.Empty:
+            break
 
 
 def speak(text):
@@ -46,14 +97,24 @@ def speak(text):
         zee_core.speak(text, wait=True)
     finally:
         # Empty the queue of any echoes
-        while not q.empty():
-            q.get()
+        _drain_audio_queue()
         is_speaking = False
 
 
 def is_wake_word(text):
-    """True when the user said the assistant's name (case-insensitive)."""
-    return bool(_WAKE_RE.search(text or ""))
+    """True when the user said the configured wake word (case-insensitive)."""
+    if not text:
+        return False
+    return bool(_active_wake_re().search(text))
+
+
+def is_approval_phrase(text):
+    """True when ``text`` expresses approval without negation."""
+    if not text:
+        return False
+    if _NEGATION_RE.search(text):
+        return False
+    return bool(_APPROVAL_RE.search(text))
 
 
 def open_application(command):
@@ -145,6 +206,12 @@ def _check_vosk_model():
 
 def _check_sound_device():
     """Warn early when no microphone input device is available."""
+    if sd is None:
+        log.error(
+            "Audio backend (sounddevice/PortAudio) unavailable. "
+            "The voice loop cannot listen without a microphone."
+        )
+        return False
     try:
         sd.query_devices()
         return True
@@ -154,6 +221,31 @@ def _check_sound_device():
             "The voice loop cannot listen without a microphone."
         )
         return False
+
+
+def handle_transcript(text, pending_approval):
+    """Process one recognized utterance and return ``(next_pending_approval, should_exit)``."""
+    if pending_approval is not None:
+        if is_approval_phrase(text):
+            zee_core.approve_action(pending_approval["id"], actor="voice")
+            speak("Approved.")
+        else:
+            zee_core.deny_action(pending_approval["id"], actor="voice")
+            speak("Cancelled.")
+        return None, False
+
+    if is_wake_word(text):
+        _broadcast_wake(text)
+        speak("Yes, sir?")
+    elif "open" in text:
+        if not open_application(text):
+            return handle_brain(text), False
+    elif "stop" in text or "exit" in text or "shutdown" in text:
+        speak("Shutting down. Goodbye.")
+        return None, True
+    else:
+        return handle_brain(text), False
+    return None, False
 
 
 def run_voice_loop():
@@ -206,28 +298,9 @@ def run_voice_loop():
                     continue
                 log.info(f"You said: {text}")
 
-                # A dangerous action is awaiting a yes/no answer
-                if pending_approval is not None:
-                    if any(word in text for word in _APPROVAL_WORDS):
-                        zee_core.approve_action(pending_approval["id"], actor="voice")
-                        speak("Approved.")
-                    else:
-                        zee_core.deny_action(pending_approval["id"], actor="voice")
-                        speak("Cancelled.")
-                    pending_approval = None
-                    continue
-
-                if is_wake_word(text):
-                    _broadcast_wake(text)
-                    speak("Yes, sir?")
-                elif "open" in text:
-                    if not open_application(text):
-                        pending_approval = handle_brain(text)
-                elif "stop" in text or "exit" in text or "shutdown" in text:
-                    speak("Shutting down. Goodbye.")
+                pending_approval, should_exit = handle_transcript(text, pending_approval)
+                if should_exit:
                     break
-                else:
-                    pending_approval = handle_brain(text)
 
 
 def main():
